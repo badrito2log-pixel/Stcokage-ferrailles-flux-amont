@@ -3475,3 +3475,87 @@ html.auth-wait #loginScr .loginwait { display: block; }
 .histbtn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .views .histbtn:disabled { opacity: 0.38; cursor: default; }
 body[data-role="viewer"] .histbtns, body[data-role="viewer"] .histsep { display: none !important; }
+/* plan du sol à refaire : saisie des cotes et des surfaces */
+.solEdit {
+  grid-column: 1 / -1;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px 12px;
+  font: 13px Arial, Helvetica, sans-serif;
+  color: #1f2a33;
+}
+.seHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.seHead b {
+  font-size: 14px;
+}
+.seHead span {
+  color: #5b6874;
+  margin-right: auto;
+}
+.seHead .btn {
+  height: 30px;
+  font-size: 13px;
+}
+.seGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.solEdit fieldset {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  margin: 0;
+  padding: 6px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.solEdit legend {
+  font-weight: 700;
+  color: #1d4f91;
+  padding: 0 4px;
+}
+.solEdit .chk {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: space-between;
+}
+.solEdit input[type="number"] {
+  width: 92px;
+  margin-left: auto;
+}
+.solEdit .chk span {
+  width: 22px;
+  color: #5b6874;
+}
+.solEdit .chk.forced input {
+  border-color: #de511d;
+  background: #fff6f1;
+}
+.seNote,
+.seTot {
+  margin: 4px 0 0;
+  color: #5b6874;
+  line-height: 1.4;
+}
+.seTot b {
+  color: #1f2a33;
+}
+@media (max-width: 1000px) {
+  .seGrid {
+    grid-template-columns: 1fr;
+  }
+}
+@media print {
+  .solEdit {
+    display: none;
+  }
+}

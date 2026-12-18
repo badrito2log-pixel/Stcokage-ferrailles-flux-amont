@@ -62,13 +62,28 @@ const RCFG = { niv: 7, bras: 4, nivRack: {} }; // niv : niveaux de bras par déf
 // décision Outilacier/Provost du 26/11/2026 : la dalle béton armée n'est plus limitée à l'emprise des racks, elle englobe aussi
 // l'allée de circulation du chariot (un seul bloc coulé par rangée) ; largeur d'allée modifiable depuis la fiche Cantilevers
 // dimensions des cantilevers (mm), valeurs par défaut de l'offre Outilacier/Provost ; modifiables depuis le plan 2D
-const DIMS_DEF = { len: 5226, depth: 2008, h: 6000, arm: 800 };
+const DIMS_DEF = { len: 5000, depth: 1960, h: 6000, arm: 800 }; // cantilevers BR Équipement (devis HS 261202) : 5 000 × 6 000 mm, pied de 1 960 mm, bras de 800 mm
 const DIMS = { ...DIMS_DEF };
 const DIMS_LIM = { len: [2500, 12000], depth: [1000, 4000], h: [2500, 9000], arm: [300, 1200] };
 const DALLESOL = { aisle: 1.59 }; // 1590 mm : dalle de 182 m² au total (devis Eiffage ind C, radier BA sous racks cantilevers)
+// plan du sol à refaire : cotes (mm) et surfaces forcées (m², null = calcul automatique), modifiables depuis le plan 2D ; valeurs par défaut du relevé
+// A, B : largeurs nord zone cantilevers et portique ; C : largeur sud zone cantilevers ; Hn, Hc, Hs : décrochement nord, zone cantilevers, décrochement sud
+// w : bord ouest de l'enrobé (décalage vers l'est par rapport au relevé) ; x0 : position de la dalle (le bord ouest ↔ dalle se règle en déplaçant l'enrobé) ; gap : écart entre racks ; rows : écart entre les deux rangées ; aisle : allée de circulation du chariot
+const SOL_DEF = { w: 0, A: 24530, B: 16760, C: 24590, Hn: 5770, Hc: 33390, Hs: 7330, x0: 3758, gap: 3000, rows: null, aisle: 1590, sD: null, sP: null, sA: null };
+const SOL = { ...SOL_DEF };
+const SOL_X0 = 84.4, SOL_Z0 = -19.29; // repère : x = 0 du plan du sol ↔ x 84,4 m de la 3D ; y = 0 (bord nord du portique) ↔ z −19,29 m
+const RAIL_Y = 19290, RAIL_HALF = 1050; // voie ferrée entre les rangées : axe (z 0 de la 3D) et demi-largeur des traverses, en mm
+// écart entre rangées : au ras de la voie ferrée par défaut (rows vide), jamais moins (la rangée milieu n'entre pas dans la voie)
+const solRowsMin = (S) => RAIL_Y + RAIL_HALF - (50 + S.Hn) - (DIMS.len + 750);
+const solRows = (S) => Math.max(solRowsMin(S), S.rows ?? -Infinity);
 const RACK_KEYS = ["M", "E"].flatMap((z) => RACK_T.map((t) => z + t));
 const LMAX = 9; // numérotation interne fixe : 9 niveaux possibles par face, quel que soit le réglage
 const nivOf = (rk) => RCFG.nivRack[rk] ?? RCFG.niv;
+function clampNiv() {
+  // plan BR : 7 niveaux de bras au plus (réglages enregistrés avec 8 niveaux ramenés à 7)
+  RCFG.niv = Math.min(7, RCFG.niv);
+  Object.keys(RCFG.nivRack).forEach((k) => (RCFG.nivRack[k] = Math.min(7, RCFG.nivRack[k])));
+}
 const LPF = (rk) => (rk ? nivOf(rk) : Math.max(...RACK_KEYS.map(nivOf))) + 1; // niveaux par face (pieds compris) d’un rack, ou maximum
 const RETIRES = new Set([
   "71020123",
@@ -192,18 +207,20 @@ const COLS_Z = [];
 function applyRackCfg() {
   CANT.base = DIMS.depth / 1000; // profondeur (pied) du rack
   CANT.len = (DIMS.len + 750) / 1000; // emprise au sol : longueur du rack + 375 mm de protection à chaque bout
+  DALLESOL.aisle = SOL.aisle / 1000; // allée de circulation de la dalle, réglée depuis le plan du sol
   RACK_X.length = 0;
-  [0, 1, 2, 3].slice(0, NR).forEach((i) => RACK_X.push(CANT.xLimit - CANT.aisle - CANT.base / 2 - (3 - i) * (CANT.base + CANT.aisle)));
-  const sp = (DIMS.len - 276) / 1000 / Math.max(1, RCFG.bras - 1); // entraxe des colonnes : (longueur - 276 mm) / nombre d'intervalles (1 650 mm pour 4 colonnes)
+  for (let i = 0; i < NR; i++) RACK_X.push(SOL_X0 + (SOL.x0 + i * (DIMS.depth + SOL.gap) + DIMS.depth / 2) / 1000); // racks placés comme sur le plan du sol : position de la dalle et écart entre racks
+  const sp = (DIMS.len - 200) / 1000 / Math.max(1, RCFG.bras - 1); // entraxe des colonnes : (longueur - 200 mm) / nombre d'intervalles (plan BR : 1 600 mm pour 5 000 mm et 4 colonnes)
   COLS_Z.length = 0;
   for (let i = 0; i < RCFG.bras; i++) COLS_Z.push((i - (RCFG.bras - 1) / 2) * sp);
-  ROW_Z.E = CANT.redEdge + CANT.len / 2;
-  ROW_Z.M = CANT.railEdge + CANT.len / 2;
+  ROW_Z.E = SOL_Z0 + (50 + SOL.Hn) / 1000 + CANT.len / 2; // rangée Est au ras du décrochement nord de la zone
+  ROW_Z.M = ROW_Z.E + CANT.len + solRows(SOL) / 1000; // rangée milieu : au ras de la voie ferrée, ou écart entre rangées saisi
   CAP.M = CAP.E = NR * 2 * LMAX; // plage d’index ; les emplacements réels dépendent des niveaux de chaque rack
 }
 applyRackCfg();
-// niveaux (vue de profil) : niveau 1 sur les pieds de 300 mm, bras de 1 063 à 5 225 mm (600 mm utiles)
-const levelY = (lv) => (lv === 1 ? 0.31 : (1.063 + (lv - 2) * 0.6937) * (DIMS.h / 6000) + 0.04); // niveaux proportionnels à la hauteur de colonne
+// niveaux (plan BR Équipement) : niveau 1 sur les pieds de 300 mm, puis 650 mm utiles sous chaque bras de 100 mm, soit un pas de 750 mm (haut des bras de 1 050 à 5 550 mm pour 7 bras)
+const armTopM = (lv) => (1.05 + (lv - 2) * 0.75) * (DIMS.h / 6000); // haut du bras, proportionnel à la hauteur de colonne
+const levelY = (lv) => (lv === 1 ? 0.31 : armTopM(lv) + 0.04);
 const POR = { x0: 109.43, w: 15.88, zs: 25.2, n: 31, n1: 7, bandS: 16.7, bandN: 12.0, pitch: 1.3, pile: 0.5 }; // zone camion + 1 m de sécurité de chaque côté : z 12,0 à 16,7
 const porZ = (s) =>
   s <= POR.n1 ? POR.zs - POR.pile / 2 - (s - 1) * POR.pitch : POR.bandN - POR.pile / 2 - (s - POR.n1 - 1) * POR.pitch;
@@ -280,8 +297,10 @@ const saved0 =
 const saved = saved0 && saved0.pv === PLAN_VER ? saved0 : null; // plan enregistré avant le plan de référence n° 2 : remplacé par celui-ci
 if (saved && saved.cfg) {
   Object.assign(RCFG, { nivRack: {} }, saved.cfg);
+  clampNiv();
   if (saved.cfg.v < 2) RCFG.bras = 4; // plan enregistré avant le réglage par défaut de 4 bras par niveau
   Object.assign(DIMS, DIMS_DEF, saved.cfg.v >= 5 && saved.cfg.dims ? saved.cfg.dims : {});
+  Object.assign(SOL, SOL_DEF, saved.cfg.sol || {});
   applyRackCfg();
 }
 if (saved && saved.v === 1) {
@@ -309,7 +328,7 @@ const stateNow = () => ({
   refs: REFS.map((r) => ({ c: r.c, d: r.d, l: r.l, k: r.k, b: r.b, w: r.w, n: r.n, q: r.q })),
   pieces: PIECES.map((p) => ({ id: p.id, c: p.r.c, z: p.z, s: p.s })),
   hidden: [...(typeof hiddenRacks !== "undefined" ? hiddenRacks : [])],
-  cfg: { niv: RCFG.niv, bras: RCFG.bras, nivRack: { ...RCFG.nivRack }, dims: { ...DIMS }, v: 5 },
+  cfg: { niv: RCFG.niv, bras: RCFG.bras, nivRack: { ...RCFG.nivRack }, dims: { ...DIMS }, sol: { ...SOL }, v: 5 },
   idx: 2,
 });
 // historique des modifications du plan (déplacements, échanges, modifications) : flèches annuler / rétablir de la maquette
@@ -716,9 +735,37 @@ const SURF = {
     return m;
   })(),
 }; // parking voitures : bitume (contour tracé dans l’autre sens, visible des deux côtés)
-SITE.surf.forEach((s, i) =>
-  poly(s.p, s.m === "582" ? 0.028 : 0.006 + (s.m === "43" ? 0 : 0.002 + i * 0.001), SURF[s.m] || mat(0xbfc4c8)),
-); // parking au-dessus des voies du plan, sous les lignes des places
+const isSolZone = (s) => s.m === "43" && s.p.length === 8; // zone dont le sol est refait (enrobé), suivant les cotes du plan du sol
+SITE.surf.forEach((s, i) => {
+  if (!isSolZone(s)) poly(s.p, s.m === "582" ? 0.028 : 0.006 + (s.m === "43" ? 0 : 0.002 + i * 0.001), SURF[s.m] || mat(0xbfc4c8));
+});
+const SOLZONE = new THREE.Group(),
+  ZONE3 = (SITE.surf.find(isSolZone) || { p: [] }).p.map((q) => q.slice());
+SOLZONE.userData.keep = true; // reconstruite quand les cotes du sol changent, jamais fusionnée
+G.ground.add(SOLZONE);
+function solTotal() {
+  // surface totale du sol à refaire, comme dans le plan du sol : enrobé de la zone + dalles, ou surfaces saisies
+  const S = SOL, W = S.A + S.B, yC0 = 50 + S.Hn, yB = yC0 + S.Hc, Ht = yB + S.Hs,
+    aire = (q) => Math.abs(q.reduce((t, [x, y], i) => { const [u, w] = q[(i + 1) % q.length]; return t + x * w - u * y; }, 0)) / 2 / 1e6,
+    aZ = aire([[W, Ht], [S.C, Ht], [S.C, yB], [S.w, yB], [S.w, yC0], [S.A, yC0], [S.A, 50], [W, 0]]),
+    aP = aire([[W, Ht], [S.C, Ht], [S.C, yB], [S.A, yC0], [S.A, 50], [W, 0]]),
+    aD = (2 * (NR * DIMS.depth + (NR - 1) * S.gap) * (DIMS.len + 750 + S.aisle)) / 1e6;
+  return (S.sD ?? aD) + (S.sP ?? aP) + (S.sA ?? aZ - aP - aD);
+}
+function buildSolZone() {
+  // sommets du relevé déplacés comme sur le plan du sol (ordre : sud-est, portique sud, angle sud-ouest du portique, ouest, nord-ouest, portique nord)
+  SOLZONE.clear();
+  if (ZONE3.length !== 8) return;
+  const D = SOL_DEF, S = SOL,
+    dW = (S.A + S.B - D.A - D.B) / 1000, dC = (S.C - D.C) / 1000, dA = (S.A - D.A) / 1000, dw = (S.w - D.w) / 1000,
+    dN = (S.Hn - D.Hn) / 1000, dB = dN + (S.Hc - D.Hc) / 1000, dT = dB + (S.Hs - D.Hs) / 1000,
+    mv = [[dW, dT], [dC, dT], [dC, dB], [dw, dB], [dw, dN], [dA, dN], [dA, 0], [dW, 0]];
+  const prev = cur;
+  cur = SOLZONE;
+  poly(ZONE3.map(([x, z], i) => [x + mv[i][0], z + mv[i][1]]), 0.006, SURF["43"]);
+  cur = prev;
+}
+buildSolZone(); // parking au-dessus des voies du plan, sous les lignes des places
 // sous le portique : enrobé, comme le reste de la zone à refaire (décision du 12/11/2026) ; seuls les racks cantilevers sont en dalle armée
 // dalle béton armé : dessinée avec les allées (buildLanes), sous les racks visibles uniquement ; l’emplacement d’un rack retiré reste en bitume
 function track(x0, z0, x1, z1) {
@@ -1272,8 +1319,37 @@ const braceMat = mat(0xa9b3bb);
 
 /* ---------- Cantilevers ---------- */
 const RACKS = {};
-const steel = mat(0x3557c9),
+// cantilevers galvanisés à chaud : gris zinc avec fleurage (texture dessinée dans la page) ; butées amovibles en bout de bras et de pied
+const galvaMat = (tint) => {
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d");
+  g.fillStyle = "#c3cad0";
+  g.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 70; i++) {
+    const v = 170 + Math.floor(Math.random() * 60),
+      x = Math.random() * 128,
+      y = Math.random() * 128,
+      r = 6 + Math.random() * 16;
+    g.fillStyle = `rgba(${v},${v + 6},${v + 10},0.55)`;
+    g.beginPath();
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2 + Math.random() * 0.6,
+        rr = r * (0.6 + Math.random() * 0.5);
+      g[k ? "lineTo" : "moveTo"](x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+    }
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return new THREE.MeshLambertMaterial({ map: t, color: tint });
+};
+const steel = galvaMat(0xffffff), // colonnes, pieds et contreventements
+  galvArm = galvaMat(0xf4f7fa), // bras
+  buteeM = galvaMat(0x9aa4ad), // butées amovibles : un ton plus soutenu pour les distinguer
   protM = mat(0xf2c230);
+let buteeG = null;
+const BRACE_Y = [0.4, 2.36, 4.72]; // hauteur des lisses de contreventement pour une colonne de 6 m (plan BR)
 let footG, armG, protG; // gabarits recalculés à chaque reconstruction selon DIMS
 const rackH = () => DIMS.h / 1000; // hauteur de colonne
 const isHidden = (k) => {
@@ -1284,9 +1360,10 @@ const isHidden = (k) => {
   }
 }; // la liste des racks masqués est déclarée plus loin   // hauteur de colonne : dernier bras + 525 mm
 function buildRacks() {
-  footG = new THREE.BoxGeometry(DIMS.depth / 1000, 0.3, 0.24);
-  armG = new THREE.BoxGeometry(DIMS.arm / 1000, 0.07, 0.1);
+  footG = new THREE.BoxGeometry(DIMS.depth / 1000, 0.3, 0.2); // pied : 300 mm de haut, 200 mm de large
+  armG = new THREE.BoxGeometry(DIMS.arm / 1000, 0.1, 0.1); // bras de 100 mm
   protG = new THREE.BoxGeometry(DIMS.depth / 1000 + 0.286, 0.3, 0.06);
+  buteeG = new THREE.BoxGeometry(0.04, 0.15, 0.1); // butée amovible de 150 mm
   Object.keys(RACKS).forEach((k) => {
     scene.remove(RACKS[k]);
     delete RACKS[k];
@@ -1298,27 +1375,35 @@ function buildRacks() {
       const rk = zn + (t + 1),
         Lr = LPF(rk),
         H = rackH(rk),
-        colG = new THREE.BoxGeometry(0.2, H, 0.3);
+        colG = new THREE.BoxGeometry(0.36, H, 0.16); // colonne de 360 mm (plan BR)
       const g = new THREE.Group(),
         z0 = ROW_Z[zn],
         M4 = new THREE.Matrix4();
       const colI = new THREE.InstancedMesh(colG, steel, nb),
         footI = new THREE.InstancedMesh(footG, steel, nb),
-        armI = new THREE.InstancedMesh(armG, orange, nb * (Lr - 1) * 2),
+        armI = new THREE.InstancedMesh(armG, galvArm, nb * (Lr - 1) * 2),
+        butI = new THREE.InstancedMesh(buteeG, buteeM, nb * (Lr - 1) * 2 + nb * 2), // butées amovibles : bout de chaque bras et de chaque pied
         prI = new THREE.InstancedMesh(protG, protM, 2);
-      let ai = 0;
+      let ai = 0,
+        bi = 0;
       COLS_Z.forEach((dz, i) => {
         M4.makeTranslation(x, H / 2, z0 + dz);
         colI.setMatrixAt(i, M4);
         M4.makeTranslation(x, 0.15, z0 + dz);
         footI.setMatrixAt(i, M4);
+        [-1, 1].forEach((sg) => {
+          M4.makeTranslation(x + sg * (DIMS.depth / 2000 - 0.02), 0.375, z0 + dz); // butée en bout de pied
+          butI.setMatrixAt(bi++, M4);
+        });
         for (let lv = 2; lv <= Lr; lv++)
           [-1, 1].forEach((sg) => {
-            M4.makeTranslation(x + sg * (0.1 + DIMS.arm / 2000), levelY(lv) - 0.08, z0 + dz);
+            M4.makeTranslation(x + sg * (0.18 + DIMS.arm / 2000), armTopM(lv) - 0.05, z0 + dz);
             armI.setMatrixAt(ai++, M4);
+            M4.makeTranslation(x + sg * (0.16 + DIMS.arm / 1000), armTopM(lv) + 0.075, z0 + dz); // butée en bout de bras
+            butI.setMatrixAt(bi++, M4);
           });
       });
-      // contreventements : lisses basses avec diagonales sur toute la longueur, lisses hautes dans les travées d'extrémité
+      // contreventements (plan BR) : trois lisses sur toute la longueur, diagonales dans les travées d'extrémité
       const brace = (y0, y1, za, zb) => {
         const len = Math.hypot(zb - za, y1 - y0),
           o = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, len), steel);
@@ -1327,25 +1412,18 @@ function buildRacks() {
         g.add(o);
       };
       if (nb > 1) {
-        [1.65, 2.845].forEach((y) => brace(y, y, COLS_Z[0], COLS_Z[last]));
-        for (let i = 0; i < last; i++) brace(1.65, 2.845, COLS_Z[i], COLS_Z[i + 1]);
-        const yb = Math.min(4.11, H - 1.6),
-          yh = Math.min(5.3, H - 0.4);
-        if (yb > 3.3)
-          [
-            [0, 1],
-            [last - 1, last],
-          ].forEach(([p, q]) => {
-            brace(yb, yb, COLS_Z[p], COLS_Z[q]);
-            brace(yh, yh, COLS_Z[p], COLS_Z[q]);
-            brace(yb, yh, COLS_Z[p], COLS_Z[q]);
-          });
+        const ys = BRACE_Y.map((v) => (v * H) / 6);
+        ys.forEach((y) => brace(y, y, COLS_Z[0], COLS_Z[last]));
+        for (let k = 0; k < ys.length - 1; k++) {
+          brace(ys[k], ys[k + 1], COLS_Z[0], COLS_Z[1]); // première travée : « / »
+          if (last > 1) brace(ys[k + 1], ys[k], COLS_Z[last - 1], COLS_Z[last]); // dernière travée : « \ »
+        }
       }
       [-1, 1].forEach((sg, i) => {
         M4.makeTranslation(x, 0.2, z0 + sg * (CANT.len / 2 - 0.04));
         prI.setMatrixAt(i, M4);
       });
-      [colI, footI, armI, prI].forEach((o) => g.add(o));
+      [colI, footI, armI, butI, prI].forEach((o) => g.add(o));
       g.visible = !isHidden(zn + (t + 1));
       scene.add(g);
       RACKS[zn + (t + 1)] = g;
@@ -1590,7 +1668,7 @@ function slotGeom(z, s, r, h) {
   return {
     w: 0.62,
     d: r ? r.l : 6,
-    x: RACK_X[k.t - 1] + (k.face === "A" ? -1 : 1) * (0.1 + DIMS.arm / 2000),
+    x: RACK_X[k.t - 1] + (k.face === "A" ? -1 : 1) * (0.18 + DIMS.arm / 2000),
     y: levelY(k.lv) + h / 2,
     zz: ROW_Z[z],
   };
@@ -1659,10 +1737,10 @@ function syncCfgUI() {
   if (!$("nivV")) return;
   const ed = canEditCfg(),
     tg = cfgTarget();
-  if ($("cotePanel") && !$("cotePanel").hidden) $("coteBody").innerHTML = planCoteSVG(); // plan coté ouvert : redessiné avec le nouveau réglage
+  if ($("cotePanel") && !$("cotePanel").hidden) drawCote(); // plan coté ouvert : redessiné si le réglage a changé
   const vals = tg === "all" ? [...new Set(RACK_KEYS.map(LPF))] : [LPF(tg)];
-  $("nivV").value = vals.length === 1 ? vals[0] : "var.";
-  $("brasV").value = RCFG.bras;
+  if (document.activeElement !== $("nivV")) $("nivV").value = vals.length === 1 ? vals[0] : "var.";
+  if (document.activeElement !== $("brasV")) $("brasV").value = RCFG.bras;
   $("nivV").disabled = $("brasV").disabled = !ed;
   const cur = vals.length === 1 ? vals[0] : RCFG.niv + 1;
   $("nivM").disabled = !ed || cur <= NIV_MIN + 1;
@@ -1672,7 +1750,7 @@ function syncCfgUI() {
   $("cfgRack").disabled = false;
   [["dm_len", "len"], ["dm_depth", "depth"], ["dm_h", "h"], ["dm_arm", "arm"]].forEach(([id, k]) => {
     if ($(id)) {
-      $(id).value = DIMS[k];
+      if (document.activeElement !== $(id)) $(id).value = DIMS[k]; // saisie en cours : la relecture du plan ne remet pas l’ancienne valeur
       $(id).disabled = !ed;
     }
   });
@@ -1786,7 +1864,7 @@ function rebuildCant() {
 }
 
 const NIV_MIN = 3,
-  NIV_MAX = 8,
+  NIV_MAX = 7, // plan BR : embase + 7 niveaux de bras au pas de 750
   BRAS_MIN = 4,
   BRAS_MAX = 9;
 const nivCur = () => {
@@ -1828,10 +1906,7 @@ function changeDims(patch) {
   Object.assign(DIMS, nx);
   rebuildCant();
   save();
-  if (!$("cotePanel").hidden) {
-    $("coteBody").innerHTML = planCoteSVG();
-    applyPlanFilter();
-  }
+  if (!$("cotePanel").hidden) drawCote();
   planMsg(`Cantilevers : longueur ${DIMS.len}, profondeur ${DIMS.depth}, hauteur ${DIMS.h}, bras ${DIMS.arm} mm.`);
 }
 [["dm_len", "len"], ["dm_depth", "depth"], ["dm_h", "h"], ["dm_arm", "arm"]].forEach(([id, k]) => {
@@ -1962,7 +2037,7 @@ function makeCotes() {
       dim([x - CANT.base / 2, zs], [x + CANT.base / 2, zs], [0, 0.9]);
       if (i < v.length - 1) dim([x + CANT.base / 2, zs], [RACK_X[v[i + 1]] - CANT.base / 2, zs], [0, 0.9]);
     });
-    dim([RACK_X[v[0]] - CANT.base / 2, zn0], [RACK_X[v[0]] - CANT.base / 2, zs], [-1.0, 0]);
+    dim([RACK_X[v[0]] - CANT.base / 2, z0 - DIMS.len / 2000], [RACK_X[v[0]] - CANT.base / 2, z0 + DIMS.len / 2000], [-1.0, 0]); // longueur du rack, sans les protections
   }); // 3D : largeur de chaque rack, allées entre racks et longueur ; le détail est dans le plan 2D
   // élévation d'un rack (milieu T1) d'après les vues de face et de profil du fournisseur
   const ev = laneGeom("M") || laneGeom("E"),
@@ -1996,8 +2071,9 @@ function makeCotes() {
 function makeLabels() {
   G.labels.clear();
   makeCotes();
-  label("Cantilevers zone Est", 93.3, 0.9, ROW_Z.E - 4.6, 1.1);
-  label("Cantilevers zone milieu", 93.3, 0.9, ROW_Z.M + 4.6, 1.1);
+  const xcR = (RACK_X[0] + RACK_X[RACK_X.length - 1]) / 2 - 5.6; // étiquettes : suivent la position des racks
+  label("Cantilevers zone Est", xcR, 0.9, ROW_Z.E - 4.6, 1.1);
+  label("Cantilevers zone milieu", xcR, 0.9, ROW_Z.M + 4.6, 1.1);
   label("Stockage au sol sous le portique", POR.x0 + POR.w / 2, 9.4, porZ(31) - 2, 1.2);
   ["E", "M"].forEach((zn) =>
     visRacks(zn).forEach((t) => label("T" + (t + 1), RACK_X[t], rackH(zn + (t + 1)) + 0.55, ROW_Z[zn], 0.8)),
@@ -2009,7 +2085,7 @@ function makeLabels() {
   label("zone camion et voie ferrée + 1 m de sécurité", POR.x0 + POR.w + 3.6, 0.9, (POR.bandS + POR.bandN) / 2, 0.6);
   label("zone verte à laisser libre", POR.x0 + POR.w / 2, 0.6, POR.zs + 1.1, 0.6);
 
-  label("Sol à refaire (environ 1 600 m²)", 96, 0.7, 15.6, 0.9);
+  label("Sol à refaire : " + Math.round(solTotal()).toLocaleString("fr-FR").replace(/[\u202f\u00a0]/g, " ") + " m²", 96, 0.7, 15.6, 0.9); // total du plan du sol (cotes ou surfaces saisies)
 }
 
 /* ---------- Filtres et indicateurs ---------- */
@@ -4553,9 +4629,14 @@ function applyState(st) {
   REFS.forEach(syncN);
   PIECES.forEach(addMesh);
   Object.assign(RCFG, { niv: 7, bras: 4, nivRack: {} }, st.cfg || {});
+  clampNiv();
   if (!st.cfg || st.cfg.v < 2) RCFG.bras = 4; // plan enregistré avant le réglage par défaut de 4 bras par niveau
+  const geo0 = JSON.stringify([DIMS, SOL]);
   Object.assign(DIMS, DIMS_DEF, st.cfg && st.cfg.v >= 5 && st.cfg.dims ? st.cfg.dims : {});
+  Object.assign(SOL, SOL_DEF, (st.cfg && st.cfg.sol) || {});
   rebuildCant();
+  if (typeof buildSolZone === "function") buildSolZone();
+  if ($("cotePanel") && !$("cotePanel").hidden && geo0 !== JSON.stringify([DIMS, SOL])) drawCote();
   if (selected && !REFS.find((r) => r.c === selected)) select(null);
   rebuildFree();
   refreshCodes();
@@ -4582,8 +4663,9 @@ function planCoteSVG() {
       .replace(/[\u202f\u00a0]/g, " ");
   const INK = "#1f2a33",
     DIM = "#1d4f91",
-    COL = "#3557c9",
-    ARM = "#f29a2e",
+    COL = "#8e99a3", // acier galvanisé à chaud
+    ARM = "#b3bcc4",
+    BUT = "#56616b", // butées amovibles
     LN = "#f7e3a1";
   const svg = (vb, body) =>
     `<svg viewBox="${vb.join(" ")}" xmlns="http://www.w3.org/2000/svg" font-family="Arial, Helvetica, sans-serif">${body}</svg>`;
@@ -4610,36 +4692,50 @@ function planCoteSVG() {
     top = (y) => H + 300 - y; // repère SVG : y vers le bas, sol à H + 300
   const armTop = (lv) => (levelY(lv) - 0.04) * 1000,
     G0 = top(0);
-  const AR = 100 + DIMS.arm; // bout de bras depuis l'axe de la colonne
+  const AR = 180 + DIMS.arm; // bout de bras depuis l'axe de la colonne (colonne de 360 mm)
   // ----- 1. vue de profil -----
   let a = `<line x1="-1500" y1="${G0}" x2="1500" y2="${G0}" stroke="${INK}" stroke-width="14"/>`;
-  a += `<rect x="${-DIMS.depth / 2}" y="${top(300)}" width="${DIMS.depth}" height="300" fill="${COL}" opacity=".9"/><rect x="-100" y="${top(H)}" width="200" height="${H - 300}" fill="${COL}"/>`;
+  a += `<rect x="${-DIMS.depth / 2}" y="${top(300)}" width="${DIMS.depth}" height="300" fill="${COL}" opacity=".9"/><rect x="-180" y="${top(H)}" width="360" height="${H - 300}" fill="${COL}"/>`;
   for (let lv = 2; lv <= L; lv++) {
     const y = top(armTop(lv));
-    a += `<rect x="${-AR}" y="${y}" width="${DIMS.arm}" height="70" fill="${ARM}"/><rect x="100" y="${y}" width="${DIMS.arm}" height="70" fill="${ARM}"/><rect x="${-AR}" y="${y - 150}" width="40" height="150" fill="${ARM}"/><rect x="${AR - 40}" y="${y - 150}" width="40" height="150" fill="${ARM}"/>`;
+    a += `<rect x="${-AR}" y="${y}" width="${DIMS.arm}" height="100" fill="${ARM}"/><rect x="180" y="${y}" width="${DIMS.arm}" height="100" fill="${ARM}"/><rect x="${-AR}" y="${y - 150}" width="40" height="150" fill="${BUT}"/><rect x="${AR - 40}" y="${y - 150}" width="40" height="150" fill="${BUT}"/>`;
   }
+  a += `<rect x="${-DIMS.depth / 2}" y="${top(450)}" width="40" height="150" fill="${BUT}"/><rect x="${DIMS.depth / 2 - 40}" y="${top(450)}" width="40" height="150" fill="${BUT}"/>`; // butées amovibles en bout de pied
+  a += `<text x="${-AR}" y="${top(armTop(L)) - 220}" font-size="90" fill="${BUT}" font-weight="700">butée amovible 150</text>`;
   for (let lv = 1; lv <= L; lv++) {
     const y = lv === 1 ? top(300) - 30 : top(armTop(lv)) - 30;
     a += `<text x="${AR + 110}" y="${y}" font-size="100" fill="${INK}">Niv. ${lv}${lv === 1 ? " (pieds)" : ""}</text>`;
   }
   a += `<text x="-500" y="${G0 + 200}" font-size="110" fill="${INK}" text-anchor="middle" font-weight="700">Face A</text><text x="500" y="${G0 + 200}" font-size="110" fill="${INK}" text-anchor="middle" font-weight="700">Face B</text>`;
   a += hdim(-DIMS.depth / 2, DIMS.depth / 2, G0 + 420, G0, "pied " + f(DIMS.depth), false);
-  a += hdim(100, AR, top(armTop(L)) - 380, top(armTop(L)) - 150, "bras " + f(DIMS.arm));
+  a += hdim(180, AR, top(armTop(L)) - 380, top(armTop(L)) - 150, "bras " + f(DIMS.arm));
+  a += hdim(-180, 180, top(H) - 180, top(H), f(360));
   a += vdim(G0, top(300), -1250, -DIMS.depth / 2, f(300));
   a += vdim(G0, top(armTop(2)), -1650, -AR, "1er bras " + f(armTop(2)));
-  if (L >= 3) a += vdim(top(armTop(2)), top(armTop(3)), -1250, -AR, f(armTop(3) - armTop(2)));
+  if (L >= 3) a += vdim(top(armTop(2)), top(armTop(3) - 100), -1250, -AR, f(armTop(3) - armTop(2) - 100)); // espace utile entre deux bras (650)
   a += vdim(G0, top(armTop(L)), -2050, -AR, "dernier bras " + f(armTop(L)));
   a += vdim(G0, top(H), Math.max(2550, AR + 700), 100, "colonne " + f(H), false);
   const pv = svg([-Math.max(2500, AR + 1200), top(H) - 650, 2 * Math.max(2500, AR + 1200) + 300, H + 1450], a);
   // ----- 2. vue de face -----
-  const Lr = CANT.len * 1000,
-    cx = COLS_Z.map((z) => (z + CANT.len / 2) * 1000);
+  const Lr = DIMS.len,
+    cx = COLS_Z.map((z) => z * 1000 + DIMS.len / 2);
   let b = `<line x1="-500" y1="${G0}" x2="${Lr + 500}" y2="${G0}" stroke="${INK}" stroke-width="14"/>`;
   cx.forEach((x) => {
-    b += `<rect x="${x - 150}" y="${top(H)}" width="300" height="${H}" fill="${COL}"/><rect x="${x - 150}" y="${top(300)}" width="300" height="300" fill="${COL}" opacity=".75"/>`;
+    b += `<rect x="${x - 80}" y="${top(H)}" width="160" height="${H}" fill="${COL}"/><rect x="${x - 100}" y="${top(300)}" width="200" height="300" fill="${COL}" opacity=".75"/>`;
     for (let lv = 2; lv <= L; lv++)
-      b += `<rect x="${x - 50}" y="${top(armTop(lv))}" width="100" height="70" fill="${ARM}"/>`;
+      b += `<rect x="${x - 50}" y="${top(armTop(lv))}" width="100" height="100" fill="${ARM}"/>`;
   });
+  if (cx.length > 1) {
+    // contreventements : trois lisses sur toute la longueur, diagonales dans les travées d'extrémité
+    const yb = BRACE_Y.map((v) => top((v * H) / 6)),
+      n = cx.length - 1,
+      ln = (x1, y1, x2, y2) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${COL}" stroke-width="40"/>`;
+    yb.forEach((y) => (b += ln(cx[0], y, cx[n], y)));
+    for (let k = 0; k < yb.length - 1; k++) {
+      b += ln(cx[0], yb[k], cx[1], yb[k + 1]);
+      if (n > 1) b += ln(cx[n - 1], yb[k + 1], cx[n], yb[k]);
+    }
+  }
   b += hdim(0, Lr, G0 + 420, G0, "longueur du rack " + f(Lr), false);
   const chain = [0, ...cx, Lr];
   for (let i = 0; i < chain.length - 1; i++) {
@@ -4666,9 +4762,9 @@ function planCoteSVG() {
       Z = (v) => (v - zMin) * 1000,
       W = X(xLim),
       D = Z(zMax);
-    // voie ferrée : traverses de 2,6 m dont le bord sud affleure les cantilevers milieu
-    const t0 = Z(CANT.railEdge - 2.6),
-      t1 = Z(CANT.railEdge);
+    // voie ferrée : à sa place réelle (z 0), traverses comme dans la 3D
+    const t0 = Z(-1.05),
+      t1 = Z(1.05);
     c += `<rect x="${X(xMin) - 600}" y="${t0}" width="${W + 1200}" height="${t1 - t0}" fill="#d8d2c4"/>`;
     for (let x = -600; x < W + 600; x += 650)
       c += `<rect x="${x}" y="${t0}" width="220" height="${t1 - t0}" fill="#a89a80"/>`;
@@ -4688,10 +4784,10 @@ function planCoteSVG() {
       }
       g.v.forEach((t) => {
         const x0 = X(RACK_X[t] - CANT.base / 2);
-        c += `<rect x="${x0}" y="${zN}" width="${CANT.base * 1000}" height="${CANT.len * 1000}" fill="#c9d6f2" stroke="${COL}" stroke-width="30"/><text x="${x0 + CANT.base * 500}" y="${zN + CANT.len * 500 + 200}" font-size="560" fill="${COL}" text-anchor="middle" font-weight="700">T${t + 1}</text>`;
+        c += `<rect x="${x0}" y="${zN}" width="${CANT.base * 1000}" height="${CANT.len * 1000}" fill="#eef1f4" stroke="${COL}" stroke-width="20"/><rect x="${x0}" y="${zN + (CANT.len * 1000 - DIMS.len) / 2}" width="${CANT.base * 1000}" height="${DIMS.len}" fill="#c9d0d7" stroke="${COL}" stroke-width="30"/><text x="${x0 + CANT.base * 500}" y="${zN + CANT.len * 500 + 200}" font-size="560" fill="${INK}" text-anchor="middle" font-weight="700">T${t + 1}</text>`;
       });
       c += `<text x="${X(g.xE + LANE / 2) / 2 + X(g.xW - LANE / 2) / 2}" y="${Z(g.zL) + 150}" font-size="380" fill="#7a5a00" text-anchor="middle">Cantilevers ${zn === "M" ? "milieu" : "Est"} : allées de circulation à double sens</text>`;
-      c += vdim(zN, zS, -900, X(g.xW - LANE / 2), f(CANT.len * 1000));
+      c += vdim(zN + (CANT.len * 1000 - DIMS.len) / 2, zS - (CANT.len * 1000 - DIMS.len) / 2, -900, X(g.xW - LANE / 2), f(DIMS.len)); // longueur du rack, sans les protections
       c += vdim(zS, zL1, -900, X(g.xW - LANE / 2), f(LANE * 1000));
     });
     if (rows.length === 2) {
@@ -4716,7 +4812,7 @@ function planCoteSVG() {
     c += hdim(uniq[0], W, D + 1900, D, "longueur totale " + f(W - uniq[0]), false);
     pz = svg([-2300, -1500, W + 7400, D + 4200], c);
   }
-  const leg = `<p class="coteleg"><b>${f(armTop(3) - armTop(2))}</b> entre deux emplacements (d’un bras au suivant), soit <b>600</b> utiles sous le bras. Butée de <b>150</b> en bout de bras.</p>`;
+  const leg = `<p class="coteleg"><b>${f(armTop(3) - armTop(2))}</b> entre deux emplacements (d’un bras au suivant), soit <b>${f(armTop(3) - armTop(2) - 100)}</b> utiles sous le bras de <b>100</b>. Butée amovible de <b>150</b> en bout de chaque bras et de chaque pied. Acier galvanisé à chaud.</p>`;
   // ----- 4. portique : vue de dessus des emplacements -----
   fs = 380;
   tk = 200;
@@ -4842,93 +4938,109 @@ function planCoteSVG() {
   // ----- 7. plan du sol à refaire (relevé du projet Mavimplant « Phase 1 stockage F », coordonnées en cm ramenées en mm) -----
   // décision Outilacier/Provost du 26/11/2026 : la dalle béton armée forme un seul bloc par rangée (racks + allées entre racks
   // + allée de circulation du chariot) ; le reste de la zone (abords, portique) reste en enrobé. Largeur d'allée modifiable (DALLESOL.aisle).
-  let so = "";
+  let so = "", sf = "";
   {
-    const MX = (x) => (x - 44440) * 10, MY = (y) => (y + 42630) * 10, pt = (q) => q.map(([x, y]) => [MX(x), MY(y)]);
-    const ZONE = pt([[48569, -37976], [46899, -37976], [46899, -38709], [44440, -38709], [44440, -42048], [46893, -42048], [46893, -42625], [48569, -42630]]);
-    const PORT = pt([[48569, -37976], [46899, -37976], [46899, -38709], [46893, -42048], [46893, -42625], [48569, -42630]]);   // surface Mavimplant côté portique
+    const S = SOL, xw = S.w, W = S.A + S.B, xn = S.A, xs = S.C, y0 = 50, yC0 = y0 + S.Hn, yB = yC0 + S.Hc, Ht = yB + S.Hs;   // contour (relevé Mavimplant, mm, nord en haut)
+    const ZONE = [[W, Ht], [xs, Ht], [xs, yB], [xw, yB], [xw, yC0], [xn, yC0], [xn, y0], [W, 0]];
+    const PORT = [[W, Ht], [xs, Ht], [xs, yB], [xn, yC0], [xn, y0], [W, 0]];   // surface côté portique
     const aire = (q) => Math.abs(q.reduce((s, [x, y], i) => { const [u, v] = q[(i + 1) % q.length]; return s + x * v - u * y; }, 0)) / 2 / 1e6;
     const poly = (q, fill, extra = "") => `<polygon points="${q.map((c) => c.join(",")).join(" ")}" fill="${fill}" ${extra}/>`;
-    const AISLE_MM = Math.round(DALLESOL.aisle * 1000);
-    const DW = NR * CANT.base * 1000 + (NR - 1) * 3000, DD = CANT.len * 1000 + AISLE_MM;   // dalle d'une rangée, un seul bloc : racks + allées entre racks (fixes) + allée de circulation (modifiable)
-    const W = MX(48569), xs = MX(46899), xn = MX(46893);   // largeur totale, bord est de la partie cantilevers (au sud, au nord)
-    const x0 = 3758, x1 = x0 + DW, yE = 5820, yM = yE + CANT.len * 1000 + 8218;   // dalle à 758 du bord ouest ; rangée Est au ras de la zone hachurée ; rangée milieu décalée pour ne jamais chevaucher la rangée Est
-    const RB = CANT.base * 1000, RL = CANT.len * 1000, rx = (i) => x0 + i * (RB + 3000);   // emprise d'un rack au sein du bloc dalle
-    const aP = 778.18, aZ = aP + 819.64, aD = (2 * DW * DD) / 1e6, aC = aZ - aP - aD;   // surfaces : portique et total relevés (Mavimplant), dalle recalculée selon l'allée, abords = reste
-    const m2 = (v) => v.toLocaleString("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).replace(/[\u202f\u00a0]/g, " ") + " m\u00b2";
+    const AISLE_MM = S.aisle, GAP = S.gap;
+    const DW = NR * CANT.base * 1000 + (NR - 1) * GAP, DD = CANT.len * 1000 + AISLE_MM;   // dalle d'une rangée, un seul bloc : racks + allées entre racks + allée de circulation
+    const x0 = S.x0, x1 = x0 + DW, yE = yC0, yM = yE + CANT.len * 1000 + solRows(S);   // rangée Est au ras de la zone hachurée, rangée milieu après l'écart entre rangées
+    const RB = CANT.base * 1000, RL = CANT.len * 1000, RK = DIMS.len, PR = (RL - RK) / 2, rx = (i) => x0 + i * (RB + GAP);   // rack (longueur réglée) et protections en bout dans son emprise
+    const aDc = (2 * DW * DD) / 1e6, aPc = aire(PORT), aCc = aire(ZONE) - aPc - aDc;   // surfaces calculées d'après les cotes
+    const aD = S.sD ?? aDc, aP = S.sP ?? aPc, aC = S.sA ?? aCc, aZ = aD + aP + aC;   // surfaces retenues (saisies ou calculées)
+    const m2 = (v) => v.toLocaleString("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).replace(/[  ]/g, " ") + " m²";
+    const ys = (x) => 34740 - (1200 * (x + 210390)) / 264140;   // voie ferrée sud (relevé), légèrement en biais
+    const yR1 = RAIL_Y;   // voie ferrée entre les rangées (relevé, z 0 de la 3D)
     fs = 1500; tk = 700; sw = 90; gp = 450;
     let o = `<defs><pattern id="solArm" width="1200" height="1200" patternUnits="userSpaceOnUse"><rect width="1200" height="1200" fill="#d4e3f6"/><path d="M0 600H1200M600 0V1200" stroke="#6f95c9" stroke-width="40"/></pattern></defs>`;
     o += poly(ZONE, "#c4c9ce", `stroke="${INK}" stroke-width="80" stroke-linejoin="round"`);   // enrobé
-    o += `<line x1="${xs}" y1="${MY(-38709)}" x2="${xn}" y2="${MY(-42048)}" stroke="${INK}" stroke-width="30" stroke-dasharray="300 220"/>`;   // limite entre les deux surfaces Mavimplant
+    o += `<line x1="${xs}" y1="${yB}" x2="${xn}" y2="${yC0}" stroke="${INK}" stroke-width="30" stroke-dasharray="300 220"/>`;   // limite entre les deux surfaces
     [yE, yM].forEach((y) => {
       o += `<rect x="${x0}" y="${y}" width="${DW}" height="${DD}" fill="url(#solArm)" stroke="#2f5d9e" stroke-width="50"/>`;
-      for (let k = 0; k < NR; k++) o += `<rect x="${rx(k)}" y="${y}" width="${RB}" height="${RL}" fill="#9dbbe4" stroke="#2f5d9e" stroke-width="40"/>`;   // racks cantilevers dans le bloc de dalle
+      for (let k = 0; k < NR; k++)
+        o += `<rect x="${rx(k)}" y="${y}" width="${RB}" height="${RL}" fill="#bccfe9" stroke="#2f5d9e" stroke-width="30"/>` +   // emprise : rack + protections
+          `<rect x="${rx(k)}" y="${y + PR}" width="${RB}" height="${RK}" fill="#7fa6db" stroke="#2f5d9e" stroke-width="40"/>`;   // rack cantilever à sa longueur réglée
+      o += `<text transform="translate(${rx(0) + RB / 2 + 300} ${y + RL / 2}) rotate(-90)" font-size="850" font-weight="700" fill="#14365f" text-anchor="middle">${f(RK)}</text>`;
     });
     o += poly(ZONE, "none", `stroke="${INK}" stroke-width="80" stroke-linejoin="round"`);
     // voies ferrées (repères) : entre les rangées et au sud
-    const rail = (xa, ya, xb, yb) => `<g stroke="#4a525a" stroke-linecap="butt"><line x1="${xa}" y1="${ya}" x2="${xb}" y2="${yb}" stroke-width="1000" stroke="#8a7f70" opacity=".55"/><line x1="${xa}" y1="${ya - 300}" x2="${xb}" y2="${yb - 300}" stroke-width="70"/><line x1="${xa}" y1="${ya + 300}" x2="${xb}" y2="${yb + 300}" stroke-width="70"/></g>`;
-    const ys = (x) => MY(-39156) + (MY(-39276) - MY(-39156)) * (x - MX(23401)) / (MX(49815) - MX(23401));
-    o += rail(0, MY(-40700), MX(46803), MY(-40700)) + rail(0, ys(0), W, ys(W));
+    const rail = (xa, ya, xb, yb) => `<g stroke="#4a525a" stroke-linecap="butt"><line x1="${xa}" y1="${ya}" x2="${xb}" y2="${yb}" stroke-width="${2 * RAIL_HALF}" stroke="#8a7f70" opacity=".55"/><line x1="${xa}" y1="${ya - 720}" x2="${xb}" y2="${yb - 720}" stroke-width="70"/><line x1="${xa}" y1="${ya + 720}" x2="${xb}" y2="${yb + 720}" stroke-width="70"/></g>`;   // traverses de 2 100 mm, comme dans la 3D
+    o += rail(xw, yR1, xs - 960, yR1) + rail(xw, ys(xw), W, ys(W));
     const lab = (x, y, t1, t2, c = INK) => `<text x="${x}" y="${y}" font-size="1250" font-weight="700" fill="${c}" text-anchor="middle">${t1}</text>` + (t2 ? `<text x="${x}" y="${y + 1250}" font-size="850" fill="${c}" text-anchor="middle">${t2}</text>` : "");
-    o += lab(x0, yE + DD + 1500, "DALLE ARMÉE · rangée Est", "", "#1f4778").replace('text-anchor="middle"', 'text-anchor="start"');
-    o += lab(x0, yM + DD + 1500, "DALLE ARMÉE · rangée milieu", "", "#1f4778").replace('text-anchor="middle"', 'text-anchor="start"');
-    o += lab((xs + (xs + W) / 2) / 2, 25000, "ENROBÉ", "sous le portique") + lab(11000, 37600, "ENROBÉ");
-    o += `<text x="${xs - 9000}" y="${MY(-40700) - 700}" font-size="800" fill="#4a525a">voie ferrée</text><text x="${xs - 3500}" y="${ys(xs - 3500) - 700}" font-size="800" fill="#4a525a">voie ferrée</text>`;
-    // cotes du contour (relevé Mavimplant)
-    o += hdim(0, W, -4400, 0, f(W)) + `<path d="M0 0V5820" stroke="${DIM}" stroke-width="${sw}" stroke-dasharray="200 160"/>`;   // rappel jusqu’à l’angle nord-ouest
+    const xm = (xs + W) / 2, yRail = ys(xm);
+    const roomE = yR1 - RAIL_HALF - (yE + DD), roomM = ys(xs) - RAIL_HALF - (yM + DD), tight = roomM < 5600;   // place libre sous chaque dalle avant la voie ferrée
+    if (roomE >= 1800) o += lab(x0, yE + DD + 1500, "DALLE ARMÉE · rangée Est", "", "#1f4778").replace('text-anchor="middle"', 'text-anchor="start"');
+    if (roomM >= 1800) o += lab(x0, yM + DD + 1500, "DALLE ARMÉE · rangée milieu", "", "#1f4778").replace('text-anchor="middle"', 'text-anchor="start"');
+    const xb = Math.round(xw + (xs - xw) * 0.447);
+    o += lab((xs + xm) / 2, Math.round(yRail * 0.743), "ENROBÉ", "sous le portique") + (tight ? "" : lab(xb, Math.round((ys(xb) + yB) / 2 + 1100), "ENROBÉ"));
+    o += `<text x="${xs - 9000}" y="${yR1 - 700}" font-size="800" fill="#4a525a">voie ferrée</text><text x="${xs - 3500}" y="${ys(xs - 3500) - 700}" font-size="800" fill="#4a525a">voie ferrée</text>`;
+    // cotes du contour
+    o += hdim(xw, W, -4400, 0, f(W - xw)) + `<path d="M${xw} 0V${yC0}" stroke="${DIM}" stroke-width="${sw}" stroke-dasharray="200 160"/>`;   // rappel jusqu’à l’angle nord-ouest
     o += hdim(xn, W, -1700, 0, f(W - xn));
-    o += hdim(0, xn, 3300, 5820, f(xn));
-    o += hdim(0, xs, 42300, 39210, f(xs), false);
-    o += hdim(xs, W, 49600, 46540, f(W - xs), false);
-    o += vdim(5820, 39210, -8200, 0, f(33390));
-    o += vdim(0, 46540, W + 2900, W, f(46540), false);
-    o += vdim(39210, 46540, xs - 2300, xs, f(7330));
-    o += vdim(50, 5820, xn - 2300, xn, f(5770));
+    o += hdim(xw, xn, yC0 - 2520, yC0, f(xn - xw));
+    o += hdim(xw, xs, yB + 3090, yB, f(xs - xw), false);
+    o += hdim(xs, W, Ht + 3060, Ht, f(W - xs), false);
+    o += vdim(yC0, yB, xw - 8200, xw, f(S.Hc));
+    o += vdim(0, Ht, W + 2900, W, f(Ht), false);
+    o += vdim(yB, Ht, xs - 2300, xs, f(S.Hs));
+    o += vdim(y0, yC0, xn - 2300, xn, f(S.Hn));
     // éléments du plan réel : caniveaux à grille D400, longrine béton, barrière Heras, flèches de gestion des eaux pluviales
     const GREEN = "#1f8a4c", RED = "#d23a5a", PINK = "#f08aa0";
     const arr = (xa, ya, xb, yb) => { const L = Math.hypot(xb - xa, yb - ya), ux = (xb - xa) / L, uy = (yb - ya) / L, h = 650;
       return `<line x1="${xa}" y1="${ya}" x2="${xb - ux * h}" y2="${yb - uy * h}" stroke="${INK}" stroke-width="110"/><polygon points="${xb},${yb} ${xb - ux * h - uy * 330},${yb - uy * h + ux * 330} ${xb - ux * h + uy * 330},${yb - uy * h - ux * 330}" fill="${INK}"/>`; };
     const cany = (xa, ya, xb, yb) => `<line x1="${xa}" y1="${ya}" x2="${xb}" y2="${yb}" stroke="${GREEN}" stroke-width="160"/>`;
-    const xm = (xs + W) / 2, yRail = ys(xm);
-    o += cany(0, yE + DD + 2400, xs, yE + DD + 2400) + cany(0, yM + DD + 2400, xs, yM + DD + 2400);
-    o += cany(xm, 0, xm, yRail - 800) + cany(xm, yRail + 800, xm, 46540);
-    o += `<line x1="${xs}" y1="0" x2="${xs}" y2="${ys(xs) - 500}" stroke="${RED}" stroke-width="170"/><line x1="${xs}" y1="46540" x2="${W}" y2="46540" stroke="${RED}" stroke-width="170"/>`;   // longrine béton + garde-corps
-    o += `<polyline points="${W + 2500},-900 ${xs - 500},-900 ${xs - 500},4300 -1500,4300 -1500,40600 20000,40600" fill="none" stroke="${PINK}" stroke-width="170" stroke-dasharray="900 600"/>`;   // barrière Heras + plots
-    o += `<line x1="${xm + 5200}" y1="42300" x2="${xm + 7200}" y2="42300" stroke="#e8f04a" stroke-width="260" stroke-dasharray="600 300"/>`;   // raccordement EP à définir sur place
-    const ax = xs - 4000;
-    o += arr(ax, 10600, ax, 13600) + arr(ax, 19000, ax, 16500) + arr(ax, 24600, ax, 27600) + arr(ax, 36000, ax, 33300);
-    o += arr(xs + 1500, 17500, xs + 4700, 17500) + arr(W - 1500, 17500, W - 4700, 17500) + arr(xs + 1500, 40500, xs + 4700, 40500) + arr(W - 1500, 40500, W - 4700, 40500);
-    // cotes des dalles armées : racks et écarts, puis distance dalle ↔ portique (comme sur le plan réel)
-    { const ch = [0, x0]; for (let i = 0; i < NR; i++) ch.push(rx(i), rx(i) + RB); ch.push(x1, xs);
+    const cE = yE + DD + (roomE >= 3000 ? 2400 : Math.max(300, roomE * 0.75)), cM = yM + DD + (roomM >= 3000 ? 2400 : Math.max(300, roomM * 0.75));
+    o += cany(xw, cE, xs, cE) + cany(xw, cM, xs, cM);
+    o += cany(xm, 0, xm, yRail - 800) + cany(xm, yRail + 800, xm, Ht);
+    o += `<line x1="${xs}" y1="0" x2="${xs}" y2="${ys(xs) - 500}" stroke="${RED}" stroke-width="170"/><line x1="${xs}" y1="${Ht}" x2="${W}" y2="${Ht}" stroke="${RED}" stroke-width="170"/>`;   // longrine béton + garde-corps
+    o += `<polyline points="${W + 2500},-900 ${xs - 500},-900 ${xs - 500},${yC0 - 1520} ${xw - 1500},${yC0 - 1520} ${xw - 1500},${yB + 1390} ${Math.round(xw + (xs - xw) * 0.813)},${yB + 1390}" fill="none" stroke="${PINK}" stroke-width="170" stroke-dasharray="900 600"/>`;   // barrière Heras + plots
+    o += `<line x1="${xm + 5200}" y1="${yB + 3090}" x2="${xm + 7200}" y2="${yB + 3090}" stroke="#e8f04a" stroke-width="260" stroke-dasharray="600 300"/>`;   // raccordement EP à définir sur place
+    const ax = xs - 4000, rb = ys(ax), yP1 = Math.round(yRail * 0.52), yP2 = Math.round((yRail + Ht) / 2 + 400);
+    o += arr(ax, cE - 5000, ax, cE - 2000) + arr(ax, yR1 - RAIL_HALF - 200, ax, Math.max(cE + 500, yR1 - RAIL_HALF - 2700)) + arr(ax, cM - 5200, ax, cM - 2200) + arr(ax, rb + 2300, ax, rb - 400);
+    o += arr(xs + 1500, yP1, xs + 4700, yP1) + arr(W - 1500, yP1, W - 4700, yP1) + arr(xs + 1500, yP2, xs + 4700, yP2) + arr(W - 1500, yP2, W - 4700, yP2);
+    // cotes des dalles armées : racks et écarts, puis distance dalle ↔ portique (comme sur le plan réel) ; sous la voie ferrée sud si la place manque
+    const yC1 = tight ? Math.round(ys(xw) + 2200) : yM + DD + 3600, yRef = yM + DD + (roomM >= 1800 ? 2600 : 200);
+    { const ch = [xw, x0]; for (let i = 0; i < NR; i++) ch.push(rx(i), rx(i) + RB); ch.push(x1, xs);
       const f0 = fs; fs = 900;
-      for (let k = 0; k < ch.length - 1; k++) if (ch[k + 1] > ch[k]) o += hdim(ch[k], ch[k + 1], yM + DD + 3600, yM + DD + 2600, f(ch[k + 1] - ch[k]), k % 2 === 0);
+      for (let k = 0; k < ch.length - 1; k++) if (ch[k + 1] > ch[k]) o += hdim(ch[k], ch[k + 1], yC1, yRef, f(ch[k + 1] - ch[k]), k === 0 && ch[1] - ch[0] < 2700 ? false : k % 2 === 0);   // bord ouest ↔ dalle étroit : cote sur l’autre ligne
       fs = f0; }
-    { const f1 = fs; fs = 900; o += hdim(x0, x1, yM + DD + 4900, yM + DD + 2600, "dalle " + f(DW) + " × " + f(DD), false); fs = f1; }
+    { const f1 = fs; fs = 900; o += hdim(x0, x1, yC1 + 1300, yRef, "dalle " + f(DW) + " × " + f(DD), false); fs = f1; }
     [yE, yM].forEach((y) => {
       const yc = y + CANT.len * 1000 / 2;
       o += hdim(x1, xs, yc, yc, f(xs - x1)) + `<text x="${(x1 + xs) / 2}" y="${yc + 1500}" font-size="900" fill="${DIM}" text-anchor="middle">dalle ↔ portique</text>`;
       o += `<text x="${x0 + DW / 2}" y="${y + CANT.len * 1000 + AISLE_MM / 2 + 330}" font-size="900" fill="#1f4778" text-anchor="middle">allée ${f(AISLE_MM)}</text>`;
     });
-    { const xv = x0 - 1200, f0 = fs; fs = 900;   // emprise des racks et écart entre les deux rangées
-      o += vdim(yE, yE + CANT.len * 1000, xv, x0, f(CANT.len * 1000), true) + vdim(yE + CANT.len * 1000, yM, xv, x0, f(8218), false) + vdim(yM, yM + CANT.len * 1000, xv, x0, f(CANT.len * 1000), true);
+    { const xv = x0 - 1200, f0 = fs; fs = 900;   // emprise des racks (protections comprises) et écart entre les deux rangées
+      o += vdim(yE, yE + RL, xv, x0, f(RL), true) + vdim(yE + RL, yM, xv, x0, f(solRows(S)), false) + vdim(yM, yM + RL, xv, x0, f(RL), true);
       fs = f0; }
     // nord
     o += `<g transform="translate(${W - 3000} 2600)"><path d="M0 -1500L700 600L0 200L-700 600Z" fill="${INK}"/><text x="0" y="1700" font-size="900" font-weight="700" text-anchor="middle" fill="${INK}">N</text></g>`;
     // légende et surfaces
-    const T = 53600, rows = [["url(#solArm)", "Dalle armée", "racks cantilevers", aD], ["#c4c9ce", "Enrobé", "portique", aP], ["#c4c9ce", "Enrobé", "allées et abords", aC]];
-    o += `<text x="0" y="${T}" font-size="1000" font-weight="700" fill="${INK}">Surfaces du sol à refaire</text>`;
+    const T = Ht + 7060, rows = [["url(#solArm)", "Dalle armée", "racks cantilevers", aD], ["#c4c9ce", "Enrobé", "portique", aP], ["#c4c9ce", "Enrobé", "allées et abords", aC]];
+    o += `<text x="${xw}" y="${T}" font-size="1000" font-weight="700" fill="${INK}">Surfaces du sol à refaire</text>`;
     rows.forEach(([fill, t, d, v], i) => {
       const y = T + 900 + i * 1700;
-      o += `<rect x="0" y="${y}" width="2200" height="1200" fill="${fill}" stroke="${INK}" stroke-width="40"/><text x="2800" y="${y + 950}" font-size="950" font-weight="700" fill="${INK}">${t}</text><text x="9800" y="${y + 950}" font-size="850" fill="#4b5761">${d}</text><text x="${W}" y="${y + 950}" font-size="950" font-weight="700" fill="${INK}" text-anchor="end">${m2(v)}</text>`;
+      o += `<rect x="${xw}" y="${y}" width="2200" height="1200" fill="${fill}" stroke="${INK}" stroke-width="40"/><text x="${xw + 2800}" y="${y + 950}" font-size="950" font-weight="700" fill="${INK}">${t}</text><text x="${xw + 9800}" y="${y + 950}" font-size="850" fill="#4b5761">${d}</text><text x="${W}" y="${y + 950}" font-size="950" font-weight="700" fill="${INK}" text-anchor="end">${m2(v)}</text>`;
     });
     const yt = T + 900 + 3 * 1700;
-    o += `<line x1="0" y1="${yt - 300}" x2="${W}" y2="${yt - 300}" stroke="${INK}" stroke-width="40"/><text x="0" y="${yt + 900}" font-size="950" font-weight="700" fill="${INK}">Total du sol à refaire</text><text x="${W}" y="${yt + 900}" font-size="950" font-weight="700" fill="${INK}" text-anchor="end">${m2(aZ)}</text>`;
-    { const Ly = yt + 2800, it = [["line", RED, "Longrine béton + garde-corps"], ["line", GREEN, "Caniveau à grille D400"], ["arrow", INK, "Gestion des eaux pluviales"], ["dash", PINK, "Barrière Heras + plots"], ["dash", "#e8f04a", "Raccordement EP (à définir sur place)"]];
-      o += `<text x="0" y="${Ly}" font-size="1000" font-weight="700" fill="${INK}">Légende</text>`;
-      it.forEach(([k, c, t], i) => { const x = (i % 2) * 21000, y = Ly + 1500 + Math.floor(i / 2) * 1700;
-        o += k === "arrow" ? arr(x, y, x + 2200, y) : `<line x1="${x}" y1="${y}" x2="${x + 2200}" y2="${y}" stroke="${c}" stroke-width="${k === "dash" ? 200 : 160}" ${k === "dash" ? 'stroke-dasharray="600 350"' : ""}/>`;
+    o += `<line x1="${xw}" y1="${yt - 300}" x2="${W}" y2="${yt - 300}" stroke="${INK}" stroke-width="40"/><text x="${xw}" y="${yt + 900}" font-size="950" font-weight="700" fill="${INK}">Total du sol à refaire</text><text x="${W}" y="${yt + 900}" font-size="950" font-weight="700" fill="${INK}" text-anchor="end">${m2(aZ)}</text>`;
+    { const Ly = yt + 2800, it = [["rack", "#7fa6db", `Rack cantilever (longueur ${f(RK)}) et protections en bout`], ["line", RED, "Longrine béton + garde-corps"], ["line", GREEN, "Caniveau à grille D400"], ["arrow", INK, "Gestion des eaux pluviales"], ["dash", PINK, "Barrière Heras + plots"], ["dash", "#e8f04a", "Raccordement EP (à définir sur place)"]];
+      o += `<text x="${xw}" y="${Ly}" font-size="1000" font-weight="700" fill="${INK}">Légende</text>`;
+      it.forEach(([k, c, t], i) => { const x = xw + (i % 2) * 21000, y = Ly + 1500 + Math.floor(i / 2) * 1700;
+        o += k === "arrow" ? arr(x, y, x + 2200, y) : k === "rack" ? `<rect x="${x}" y="${y - 500}" width="500" height="1000" fill="#bccfe9" stroke="#2f5d9e" stroke-width="30"/><rect x="${x + 500}" y="${y - 500}" width="1200" height="1000" fill="${c}" stroke="#2f5d9e" stroke-width="40"/><rect x="${x + 1700}" y="${y - 500}" width="500" height="1000" fill="#bccfe9" stroke="#2f5d9e" stroke-width="30"/>` : `<line x1="${x}" y1="${y}" x2="${x + 2200}" y2="${y}" stroke="${c}" stroke-width="${k === "dash" ? 200 : 160}" ${k === "dash" ? 'stroke-dasharray="600 350"' : ""}/>`;
         o += `<text x="${x + 2800}" y="${y + 330}" font-size="900" fill="${INK}">${t}</text>`; }); }
-    so = svg([-9400, -7000, W + 17800, yt + 2400 + 7000 + 6200], `<style>#solPlan text{paint-order:stroke;stroke:#ffffff;stroke-width:140px;stroke-linejoin:round}</style><g id="solPlan">${o}</g>`);   // halo blanc : textes lisibles sur les voies et les motifs
+    so = svg([xw - 11400, -7000, W - xw + 19800, yt + 2400 + 8700 + 6200], `<style>#solPlan text{paint-order:stroke;stroke:#ffffff;stroke-width:140px;stroke-linejoin:round}</style><g id="solPlan">${o}</g>`);   // halo blanc : textes lisibles sur les voies et les motifs
+    // saisie des cotes et des surfaces du sol (comme les cotes des cantilevers)
+    const ed = canEditCfg(), dis = ed ? "" : " disabled";
+    const nf = (k, t, v) => `<label class="chk">${t}<input type="number" data-sol="${k}" step="10" min="0" value="${Math.round(v)}"${dis} /></label>`;
+    const sfi = (k, t, v, auto) => `<label class="chk${auto ? "" : " forced"}">${t}<input type="number" data-sol="${k}" step="0.1" min="0" value="${v.toFixed(1)}" title="${auto ? "Calcul automatique d’après les cotes" : "Surface saisie : vider le champ pour revenir au calcul automatique"}"${dis} /><span>m²</span></label>`;
+    sf = `<div class="solEdit"><div class="seHead"><b>Modifier le sol à refaire</b><span>Cotes en mm, surfaces en m² (champ vide : calcul automatique d’après les cotes)</span><button type="button" class="btn" data-solreset${dis}>Revenir au relevé</button></div>
+      <div class="seGrid"><fieldset><legend>Contour de la zone</legend>${nf("W", "Largeur totale", W - xw)}${nf("B", "Portique, largeur nord", S.B)}${nf("D", "Portique, largeur sud", W - xs)}${nf("A", "Zone cantilevers, largeur nord", xn - xw)}${nf("C", "Zone cantilevers, largeur sud", xs - xw)}${nf("Ht", "Longueur totale", Ht)}${nf("Hn", "Décrochement nord", S.Hn)}${nf("Hc", "Zone cantilevers, longueur", S.Hc)}${nf("Hs", "Décrochement sud", S.Hs)}</fieldset>
+      <fieldset><legend>Dalles armées</legend>${nf("x0", "Bord ouest ↔ dalle", x0 - xw)}${nf("gap", "Écart entre racks", GAP)}${nf("rows", "Écart entre rangées", solRows(S))}${nf("aisle", "Allée de circulation", AISLE_MM)}${nf("dp", "Dalle ↔ portique", xs - x1)}<p class="seNote">Écart entre rangées : champ vide = rangée milieu au ras de la voie ferrée (minimum ${f(solRowsMin(S))}). Bord ouest ↔ dalle : l’enrobé se déplace, la dalle reste en place. Dalle d’une rangée : ${f(DW)} × ${f(DD)} ; rack ${f(RK)} + protections = ${f(RL)} (longueur et profondeur réglées dans les cotes des cantilevers).</p></fieldset>
+      <fieldset><legend>Surfaces</legend>${sfi("sD", "Dalle armée", aD, S.sD == null)}${sfi("sP", "Enrobé, portique", aP, S.sP == null)}${sfi("sA", "Enrobé, allées et abords", aC, S.sA == null)}<p class="seTot">Total du sol à refaire : <b>${m2(aZ)}</b></p></fieldset></div></div>`;
   }
   return `<div class="coteGrp" data-plan="cant"><h4>Cantilevers</h4><figure><figcaption>Vue de profil d’un rack</figcaption>${pv}${leg}</figure>
     <figure><figcaption>Vue de face d’un rack</figcaption>${fv}</figure>
@@ -4936,7 +5048,7 @@ function planCoteSVG() {
     <div class="coteGrp" data-plan="por"><h4>Portique</h4><figure><figcaption>Vue de dessus</figcaption>${d}</figure>
     <figure class="wide"><figcaption>Détail vue de dessus</figcaption>${q}</figure>
     <figure><figcaption>Détail d’une pile vue en bout</figcaption>${e}</figure></div>
-    <div class="coteGrp" data-plan="sol"><h4>Sol à refaire</h4><figure class="wide"><figcaption>Plan du sol à refaire</figcaption>${so}</figure></div>`;
+    <div class="coteGrp" data-plan="sol"><h4>Sol à refaire</h4>${sf}<figure class="wide"><figcaption>Plan du sol à refaire</figcaption>${so}</figure></div>`;
 }
 const PLAN_FILTER_KEY = "at1-plan-filter";
 function planFilterState() {
@@ -4954,8 +5066,17 @@ function applyPlanFilter() {
     document.querySelectorAll('.coteGrp[data-plan="' + k + '"]').forEach((g) => (g.style.display = st[k] === false ? "none" : ""));
   });
 }
+// dessin du plan 2D : remplacé seulement s’il a changé (une saisie en cours n’est pas effacée par une relecture)
+function drawCote(force) {
+  const b = $("coteBody"),
+    h = planCoteSVG();
+  if (!force && b._h === h) return;
+  b.innerHTML = h;
+  b._h = h;
+  applyPlanFilter();
+}
 function openPlanCote() {
-  $("coteBody").innerHTML = planCoteSVG();
+  drawCote();
   $("cotePanel").hidden = false;
   applyPlanFilter();
   setCZ(czI);
@@ -4973,6 +5094,83 @@ function openPlanCote() {
     });
 });
 $("coteBtn").addEventListener("click", openPlanCote);
+// plan du sol à refaire : saisie d’une cote ou d’une surface
+function redrawCote() {
+  if (!$("cotePanel").hidden) drawCote(true);
+}
+function changeSol(k, raw) {
+  if (!canEditCfg()) return redrawCote();
+  const S = { ...SOL },
+    W = S.A + S.B,
+    DW = (sg) => NR * CANT.base * 1000 + (NR - 1) * sg.gap,
+    txt = String(raw).trim().replace(",", "."),
+    v0 = txt === "" ? null : Number(txt);
+  let v = v0;
+  if (k[0] === "s" && k.length === 2) {
+    if (v !== null && !(v >= 0 && v < 100000)) {
+      planMsg("Surface hors plage.", true);
+      return redrawCote();
+    }
+    S[k] = v === null ? null : Math.round(v * 10) / 10;
+  } else {
+    if (k === "rows" && v === null) v = solRowsMin(S);   // champ vide : au ras de la voie ferrée
+    if (v === null || !Number.isFinite(v) || v < 0 || v > 300000) {
+      planMsg("Cote hors plage : entre 0 et 300 000 mm.", true);
+      return redrawCote();
+    }
+    const n = Math.round(v);
+    if (k === "W") S.B = n + S.w - S.A;   // largeur totale : le portique s’ajuste
+    else if (k === "A") { S.A = n + S.w; S.B = W - S.A; }   // zone cantilevers nord : bord est du portique conservé
+    else if (k === "C") S.C = n + S.w;   // zone cantilevers sud
+    else if (k === "x0") S.w = S.x0 - n;   // bord ouest ↔ dalle : l’enrobé est tiré vers la dalle (ou repoussé), la dalle ne bouge pas
+    else if (k === "D") S.C = W - n;   // portique sud : la zone cantilevers sud s’ajuste
+    else if (k === "Ht") S.Hs = n - 50 - S.Hn - S.Hc;   // longueur totale : le décrochement sud s’ajuste
+    else if (k === "dp") S.x0 = S.C - n - DW(S);   // dalle ↔ portique : la dalle glisse vers l’ouest ou l’est
+    else if (k === "rows") S.rows = n <= solRowsMin(S) ? null : n;   // au ras de la voie ferrée : valeur automatique
+    else S[k] = n;
+  }
+  const RL = CANT.len * 1000,
+    pb =
+      S.B <= 0 || S.A - S.w <= 0 ? "la largeur du portique et de la zone cantilevers doivent rester positives"
+      : S.C - S.w <= 0 || S.C >= S.A + S.B ? "la largeur sud de la zone cantilevers doit rester dans la largeur totale"
+      : S.Hs < 0 || S.Hn < 0 ? "les décrochements doivent rester positifs"
+      : S.x0 < S.w || S.x0 + DW(S) > Math.min(S.A, S.C) ? "les dalles doivent rester dans la zone cantilevers"
+      : k === "rows" && v0 !== null && Math.round(v0) < Math.round(solRowsMin(S)) ? "la rangée milieu entrerait dans la voie ferrée (écart minimum " + Math.round(solRowsMin(S)) + " mm, au ras de la voie)"
+      : 50 + S.Hn + RL + S.aisle > RAIL_Y - RAIL_HALF ? "la dalle Est ne doit pas passer sur la voie ferrée entre les rangées"
+      : 50 + S.Hn + 2 * RL + solRows(S) + S.aisle > 34740 - (1200 * (S.C + 210390)) / 264140 - RAIL_HALF ? "les dalles ne doivent pas passer sur la voie ferrée sud"
+      : "";
+  if (pb) {
+    planMsg("Modification refusée : " + pb + ".", true);
+    return redrawCote();
+  }
+  if (Object.keys(SOL).every((q) => SOL[q] === S[q])) return redrawCote();
+  Object.assign(SOL, S);
+  rebuildCant();   // 3D : racks, dalle et allées placés selon le plan du sol
+  buildSolZone();   // 3D : contour de l’enrobé
+  save();
+  redrawCote();
+  planMsg("Sol à refaire modifié.");
+}
+$("coteBody").addEventListener("change", (e) => {
+  const t = e.target;
+  if (t && t.dataset && t.dataset.sol) changeSol(t.dataset.sol, t.value);
+});
+$("coteBody").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target && e.target.dataset && e.target.dataset.sol) {
+    e.preventDefault();
+    e.target.blur();
+  }
+});
+$("coteBody").addEventListener("click", (e) => {
+  if (!e.target.closest || !e.target.closest("[data-solreset]")) return;
+  if (!canEditCfg()) return;
+  Object.assign(SOL, SOL_DEF);
+  rebuildCant();
+  buildSolZone();
+  save();
+  redrawCote();
+  planMsg("Sol à refaire : cotes et surfaces du relevé rétablies.");
+});
 $("coteClose").addEventListener("click", () => {
   $("cotePanel").hidden = true;
 });
@@ -5968,6 +6166,11 @@ function setView(v) {
   }
   if (mode !== "global") setMode("global");
   userMoved = v !== "global";
+  if (v === "M" || v === "E") {
+    // vues cantilevers : cadrées sur la position actuelle des racks
+    const xc = (RACK_X[0] + RACK_X[RACK_X.length - 1]) / 2;
+    VIEWS[v] = v === "M" ? [new THREE.Vector3(xc - 10.9, 12, ROW_Z.M + 20), new THREE.Vector3(xc - 4.9, 2, ROW_Z.M)] : [new THREE.Vector3(xc - 10.9, 12, ROW_Z.E - 17.5), new THREE.Vector3(xc - 4.9, 2, ROW_Z.E)];
+  }
   const vv = v === "global" ? globalView() : VIEWS[v];
   flyTo(vv[0].clone(), vv[1].clone()); // la vue se place sur la zone, sans masquer les autres fardeaux
 }
