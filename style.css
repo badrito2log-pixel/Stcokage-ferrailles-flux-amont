@@ -3559,3 +3559,7 @@ body[data-role="viewer"] .histbtns, body[data-role="viewer"] .histsep { display:
     display: none;
   }
 }
+
+.seHead .btn {
+  margin-left: auto;
+}

@@ -74,7 +74,9 @@ const SOL = { ...SOL_DEF };
 const SOL_X0 = 84.4, SOL_Z0 = -19.29; // repère : x = 0 du plan du sol ↔ x 84,4 m de la 3D ; y = 0 (bord nord du portique) ↔ z −19,29 m
 const RAIL_Y = 19290, RAIL_HALF = 1050; // voie ferrée entre les rangées : axe (z 0 de la 3D) et demi-largeur des traverses, en mm
 // écart entre rangées : au ras de la voie ferrée par défaut (rows vide), jamais moins (la rangée milieu n'entre pas dans la voie)
-const solRowsMin = (S) => RAIL_Y + RAIL_HALF - (50 + S.Hn) - (DIMS.len + 750);
+const BAR_CANT = 6000; // barres de 6 m stockées sur les cantilevers : elles dépassent du rack si l'emprise est plus courte
+const barOver = () => Math.max(0, (BAR_CANT - (DIMS.len + 750)) / 2); // dépassement des barres à chaque bout de l'emprise
+const solRowsMin = (S) => RAIL_Y + RAIL_HALF + barOver() - (50 + S.Hn) - (DIMS.len + 750); // barres au ras des traverses, sans y entrer
 const solRows = (S) => Math.max(solRowsMin(S), S.rows ?? -Infinity);
 const RACK_KEYS = ["M", "E"].flatMap((z) => RACK_T.map((t) => z + t));
 const LMAX = 9; // numérotation interne fixe : 9 niveaux possibles par face, quel que soit le réglage
@@ -1596,7 +1598,7 @@ function buildLanes() {
       const x = RACK_X[t],
         z0 = ROW_Z[zn]; // emprise au sol des racks visibles
       [-1, 1].forEach((s2) => {
-        box(CANT.base, 0.016, 0.08, protM, x, 0.03, z0 + (s2 * CANT.len) / 2);
+        box(CANT.base, 0.016, 0.08, protM, x, 0.03, z0 + s2 * (CANT.len / 2 - 0.04)); // à l'intérieur de l'emprise, jamais sur la voie
         box(0.08, 0.016, CANT.len, protM, x + (s2 * CANT.base) / 2, 0.03, z0);
       });
     });
@@ -5027,9 +5029,9 @@ function planCoteSVG() {
     });
     const yt = T + 900 + 3 * 1700;
     o += `<line x1="${xw}" y1="${yt - 300}" x2="${W}" y2="${yt - 300}" stroke="${INK}" stroke-width="40"/><text x="${xw}" y="${yt + 900}" font-size="950" font-weight="700" fill="${INK}">Total du sol à refaire</text><text x="${W}" y="${yt + 900}" font-size="950" font-weight="700" fill="${INK}" text-anchor="end">${m2(aZ)}</text>`;
-    { const Ly = yt + 2800, it = [["rack", "#7fa6db", `Rack cantilever (longueur ${f(RK)}) et protections en bout`], ["line", RED, "Longrine béton + garde-corps"], ["line", GREEN, "Caniveau à grille D400"], ["arrow", INK, "Gestion des eaux pluviales"], ["dash", PINK, "Barrière Heras + plots"], ["dash", "#e8f04a", "Raccordement EP (à définir sur place)"]];
+    { const Ly = yt + 2800, it = [["rack", "#7fa6db", "Rack cantilever et protections"], ["line", RED, "Longrine béton + garde-corps"], ["line", GREEN, "Caniveau à grille D400"], ["arrow", INK, "Gestion des eaux pluviales"], ["dash", PINK, "Barrière Heras + plots"], ["dash", "#e8f04a", "Raccordement EP (à définir sur place)"]];
       o += `<text x="${xw}" y="${Ly}" font-size="1000" font-weight="700" fill="${INK}">Légende</text>`;
-      it.forEach(([k, c, t], i) => { const x = xw + (i % 2) * 21000, y = Ly + 1500 + Math.floor(i / 2) * 1700;
+      it.forEach(([k, c, t], i) => { const x = xw + (i % 2) * 23000, y = Ly + 1500 + Math.floor(i / 2) * 1700;
         o += k === "arrow" ? arr(x, y, x + 2200, y) : k === "rack" ? `<rect x="${x}" y="${y - 500}" width="500" height="1000" fill="#bccfe9" stroke="#2f5d9e" stroke-width="30"/><rect x="${x + 500}" y="${y - 500}" width="1200" height="1000" fill="${c}" stroke="#2f5d9e" stroke-width="40"/><rect x="${x + 1700}" y="${y - 500}" width="500" height="1000" fill="#bccfe9" stroke="#2f5d9e" stroke-width="30"/>` : `<line x1="${x}" y1="${y}" x2="${x + 2200}" y2="${y}" stroke="${c}" stroke-width="${k === "dash" ? 200 : 160}" ${k === "dash" ? 'stroke-dasharray="600 350"' : ""}/>`;
         o += `<text x="${x + 2800}" y="${y + 330}" font-size="900" fill="${INK}">${t}</text>`; }); }
     so = svg([xw - 11400, -7000, W - xw + 19800, yt + 2400 + 8700 + 6200], `<style>#solPlan text{paint-order:stroke;stroke:#ffffff;stroke-width:140px;stroke-linejoin:round}</style><g id="solPlan">${o}</g>`);   // halo blanc : textes lisibles sur les voies et les motifs
@@ -5037,9 +5039,9 @@ function planCoteSVG() {
     const ed = canEditCfg(), dis = ed ? "" : " disabled";
     const nf = (k, t, v) => `<label class="chk">${t}<input type="number" data-sol="${k}" step="10" min="0" value="${Math.round(v)}"${dis} /></label>`;
     const sfi = (k, t, v, auto) => `<label class="chk${auto ? "" : " forced"}">${t}<input type="number" data-sol="${k}" step="0.1" min="0" value="${v.toFixed(1)}" title="${auto ? "Calcul automatique d’après les cotes" : "Surface saisie : vider le champ pour revenir au calcul automatique"}"${dis} /><span>m²</span></label>`;
-    sf = `<div class="solEdit"><div class="seHead"><b>Modifier le sol à refaire</b><span>Cotes en mm, surfaces en m² (champ vide : calcul automatique d’après les cotes)</span><button type="button" class="btn" data-solreset${dis}>Revenir au relevé</button></div>
+    sf = `<div class="solEdit"><div class="seHead"><b>Modifier le sol à refaire</b><button type="button" class="btn" data-solreset${dis}>Revenir au relevé</button></div>
       <div class="seGrid"><fieldset><legend>Contour de la zone</legend>${nf("W", "Largeur totale", W - xw)}${nf("B", "Portique, largeur nord", S.B)}${nf("D", "Portique, largeur sud", W - xs)}${nf("A", "Zone cantilevers, largeur nord", xn - xw)}${nf("C", "Zone cantilevers, largeur sud", xs - xw)}${nf("Ht", "Longueur totale", Ht)}${nf("Hn", "Décrochement nord", S.Hn)}${nf("Hc", "Zone cantilevers, longueur", S.Hc)}${nf("Hs", "Décrochement sud", S.Hs)}</fieldset>
-      <fieldset><legend>Dalles armées</legend>${nf("x0", "Bord ouest ↔ dalle", x0 - xw)}${nf("gap", "Écart entre racks", GAP)}${nf("rows", "Écart entre rangées", solRows(S))}${nf("aisle", "Allée de circulation", AISLE_MM)}${nf("dp", "Dalle ↔ portique", xs - x1)}<p class="seNote">Écart entre rangées : champ vide = rangée milieu au ras de la voie ferrée (minimum ${f(solRowsMin(S))}). Bord ouest ↔ dalle : l’enrobé se déplace, la dalle reste en place. Dalle d’une rangée : ${f(DW)} × ${f(DD)} ; rack ${f(RK)} + protections = ${f(RL)} (longueur et profondeur réglées dans les cotes des cantilevers).</p></fieldset>
+      <fieldset><legend>Dalles armées</legend>${nf("x0", "Bord ouest ↔ dalle", x0 - xw)}${nf("gap", "Écart entre racks", GAP)}${nf("rows", "Écart entre rangées", solRows(S))}${nf("aisle", "Allée de circulation", AISLE_MM)}${nf("dp", "Dalle ↔ portique", xs - x1)}</fieldset>
       <fieldset><legend>Surfaces</legend>${sfi("sD", "Dalle armée", aD, S.sD == null)}${sfi("sP", "Enrobé, portique", aP, S.sP == null)}${sfi("sA", "Enrobé, allées et abords", aC, S.sA == null)}<p class="seTot">Total du sol à refaire : <b>${m2(aZ)}</b></p></fieldset></div></div>`;
   }
   return `<div class="coteGrp" data-plan="cant"><h4>Cantilevers</h4><figure><figcaption>Vue de profil d’un rack</figcaption>${pv}${leg}</figure>
